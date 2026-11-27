@@ -1,0 +1,6 @@
+{
+  "name": "ReportKit",
+  "description": "100% offline gameplay proof vault, lite editor, video size compressor, and report bundle builder by Monkey Group.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
