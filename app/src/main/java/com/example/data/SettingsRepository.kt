@@ -24,12 +24,16 @@ class SettingsRepository(private val context: Context) {
         val DEFAULT_TIMER_HOURS = intPreferencesKey("default_timer_hours")
         val DEFAULT_REPORTER_ID = stringPreferencesKey("default_reporter_id")
         val DELETE_SOURCE_AFTER_EXPORT = booleanPreferencesKey("delete_source_after_export")
+        val SAVE_DESTINATION_MODE = stringPreferencesKey("save_destination_mode")
     }
 
     val settingsFlow: Flow<UserSettings> = context.reportKitDataStore.data.map { prefs ->
         val styleRaw = prefs[Keys.STATIC_SPLASH_STYLE] ?: StaticSplashStyle.MONKEY_LOGO.name
         val style = runCatching { StaticSplashStyle.valueOf(styleRaw) }
             .getOrDefault(StaticSplashStyle.MONKEY_LOGO)
+        val saveModeRaw = prefs[Keys.SAVE_DESTINATION_MODE] ?: SaveDestinationMode.ASK.name
+        val saveMode = runCatching { SaveDestinationMode.valueOf(saveModeRaw) }
+            .getOrDefault(SaveDestinationMode.ASK)
         val hours = (prefs[Keys.DEFAULT_TIMER_HOURS] ?: 24).coerceIn(1, 72)
 
         UserSettings(
@@ -38,7 +42,8 @@ class SettingsRepository(private val context: Context) {
             firstLaunchWarningAcknowledged = prefs[Keys.FIRST_LAUNCH_WARNING_ACK] ?: false,
             defaultTimerHours = hours,
             defaultReporterId = prefs[Keys.DEFAULT_REPORTER_ID] ?: "",
-            deleteSourceAfterExport = prefs[Keys.DELETE_SOURCE_AFTER_EXPORT] ?: false
+            deleteSourceAfterExport = prefs[Keys.DELETE_SOURCE_AFTER_EXPORT] ?: false,
+            saveDestinationMode = saveMode
         )
     }
 
@@ -64,5 +69,9 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setDeleteSourceAfterExport(enabled: Boolean) {
         context.reportKitDataStore.edit { it[Keys.DELETE_SOURCE_AFTER_EXPORT] = enabled }
+    }
+
+    suspend fun setSaveDestinationMode(mode: SaveDestinationMode) {
+        context.reportKitDataStore.edit { it[Keys.SAVE_DESTINATION_MODE] = mode.name }
     }
 }

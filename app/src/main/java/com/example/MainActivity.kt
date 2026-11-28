@@ -9,26 +9,16 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Folder
@@ -38,11 +28,8 @@ import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
@@ -52,20 +39,16 @@ import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -88,18 +71,13 @@ import com.example.ui.screens.EditorScreen
 import com.example.ui.screens.ReportScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.VaultScreen
-import com.example.ui.theme.AmberWarn
 import com.example.ui.theme.AmoledBlack
 import com.example.ui.theme.BorderSubtle
-import com.example.ui.theme.CyanAccent
-import com.example.ui.theme.CyanContainer
-import com.example.ui.theme.JetBrainsMonoFamily
+import com.example.ui.theme.MutedGray
+import com.example.ui.theme.PureWhite
 import com.example.ui.theme.ReportKitTheme
 import com.example.ui.theme.SurfaceCard
 import com.example.ui.theme.SurfaceElevated
-import com.example.ui.theme.TextMuted
-import com.example.ui.theme.TextPrimary
-import com.example.ui.theme.TextSecondary
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -209,45 +187,42 @@ fun ReportKitApp(viewModel: ReportKitViewModel = viewModel()) {
                 containerColor = AmoledBlack,
                 contentWindowInsets = WindowInsets.safeDrawing,
                 snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-                topBar = {
-                    ReportKitTopBar(
-                        hasWarning = uiState.isNearStorageLimit || uiState.expiringSoonCount > 0,
-                        onWarningClick = { viewModel.openWarningModal(firstLaunch = false) }
-                    )
-                },
                 bottomBar = {
                     if (!isWideScreen) {
-                        NavigationBar(
-                            containerColor = SurfaceCard,
-                            contentColor = TextPrimary,
-                            tonalElevation = 0.dp
-                        ) {
-                            NAV_TABS.forEach { tab ->
-                                val selected = navBackStackEntry?.destination?.hasRoute(tab.route::class) == true
-                                NavigationBarItem(
-                                    selected = selected,
-                                    onClick = { navigateToTab(tab.route) },
-                                    icon = {
-                                        Icon(
-                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                            contentDescription = tab.label
-                                        )
-                                    },
-                                    label = {
-                                        Text(
-                                            text = tab.label,
-                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                                        )
-                                    },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = CyanAccent,
-                                        selectedTextColor = CyanAccent,
-                                        indicatorColor = CyanContainer,
-                                        unselectedIconColor = TextMuted,
-                                        unselectedTextColor = TextMuted
-                                    ),
-                                    modifier = Modifier.testTag(tab.testTag)
-                                )
+                        Column {
+                            HorizontalDivider(color = BorderSubtle, thickness = 0.8.dp)
+                            NavigationBar(
+                                containerColor = SurfaceCard,
+                                contentColor = PureWhite,
+                                tonalElevation = 0.dp
+                            ) {
+                                NAV_TABS.forEach { tab ->
+                                    val selected = navBackStackEntry?.destination?.hasRoute(tab.route::class) == true
+                                    NavigationBarItem(
+                                        selected = selected,
+                                        onClick = { navigateToTab(tab.route) },
+                                        icon = {
+                                            Icon(
+                                                imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                                contentDescription = tab.label
+                                            )
+                                        },
+                                        label = {
+                                            Text(
+                                                text = tab.label,
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                            )
+                                        },
+                                        colors = NavigationBarItemDefaults.colors(
+                                            selectedIconColor = PureWhite,
+                                            selectedTextColor = PureWhite,
+                                            indicatorColor = SurfaceElevated,
+                                            unselectedIconColor = MutedGray,
+                                            unselectedTextColor = MutedGray
+                                        ),
+                                        modifier = Modifier.testTag(tab.testTag)
+                                    )
+                                }
                             }
                         }
                     }
@@ -261,7 +236,7 @@ fun ReportKitApp(viewModel: ReportKitViewModel = viewModel()) {
                     if (isWideScreen) {
                         NavigationRail(
                             containerColor = SurfaceCard,
-                            contentColor = TextPrimary,
+                            contentColor = PureWhite,
                             modifier = Modifier.fillMaxHeight()
                         ) {
                             NAV_TABS.forEach { tab ->
@@ -277,11 +252,11 @@ fun ReportKitApp(viewModel: ReportKitViewModel = viewModel()) {
                                     },
                                     label = { Text(tab.label) },
                                     colors = NavigationRailItemDefaults.colors(
-                                        selectedIconColor = CyanAccent,
-                                        selectedTextColor = CyanAccent,
-                                        indicatorColor = CyanContainer,
-                                        unselectedIconColor = TextMuted,
-                                        unselectedTextColor = TextMuted
+                                        selectedIconColor = PureWhite,
+                                        selectedTextColor = PureWhite,
+                                        indicatorColor = SurfaceElevated,
+                                        unselectedIconColor = MutedGray,
+                                        unselectedTextColor = MutedGray
                                     ),
                                     modifier = Modifier.testTag(tab.testTag)
                                 )
@@ -299,7 +274,6 @@ fun ReportKitApp(viewModel: ReportKitViewModel = viewModel()) {
                         composable<VaultRoute> {
                             VaultScreen(
                                 uiState = uiState,
-                                isWideLayout = isWideScreen,
                                 onPickVideo = {
                                     videoPickerLauncher.launch(
                                         PickVisualMediaRequest(PickVisualMedia.VideoOnly)
@@ -320,6 +294,7 @@ fun ReportKitApp(viewModel: ReportKitViewModel = viewModel()) {
                                     viewModel.attachSingleMediaToReport(item.id)
                                     navigateToTab(ReportRoute)
                                 },
+                                onSaveToGallery = { item -> viewModel.exportItemToGallery(item) },
                                 onShareItem = { item -> viewModel.shareSingleMediaItem(context, item) },
                                 onDeleteItem = { item -> viewModel.deleteMediaItem(item.id) }
                             )
@@ -329,6 +304,8 @@ fun ReportKitApp(viewModel: ReportKitViewModel = viewModel()) {
                             EditorScreen(
                                 uiState = uiState,
                                 editorState = editorState,
+                                onNavigateBack = { navigateToTab(VaultRoute) },
+                                onShowHelp = { viewModel.openWarningModal(firstLaunch = false) },
                                 onSelectItem = { item -> viewModel.selectMediaForEditor(item) },
                                 onPickVideo = {
                                     videoPickerLauncher.launch(
@@ -340,6 +317,11 @@ fun ReportKitApp(viewModel: ReportKitViewModel = viewModel()) {
                                         PickVisualMediaRequest(PickVisualMedia.ImageOnly)
                                     )
                                 },
+                                onToggleTool = { tool -> viewModel.toggleEditorTool(tool) },
+                                onPlayheadChange = { ms -> viewModel.updatePlayheadMs(ms) },
+                                onUndo = { viewModel.undoEditorEdit() },
+                                onRedo = { viewModel.redoEditorEdit() },
+                                onCaptureFrame = { viewModel.captureFrameAtPlayhead() },
                                 onTrimChange = { s, e -> viewModel.updateTrimRange(s, e) },
                                 onSpeedSelect = { spd -> viewModel.updatePlaybackSpeed(spd) },
                                 onToggleMute = { muted -> viewModel.toggleMute(muted) },
@@ -360,33 +342,28 @@ fun ReportKitApp(viewModel: ReportKitViewModel = viewModel()) {
                                 onQualityTierSelect = { tier -> viewModel.updateQualityTier(tier) },
                                 onCustomMbChange = { mb -> viewModel.updateCustomTargetMb(mb) },
                                 onImageQualityChange = { q -> viewModel.updateImageQuality(q) },
-                                onTimerHoursSelect = { h -> viewModel.updateEditorTimerHours(h) },
-                                onSaveEditedProof = { viewModel.saveEditedProof() },
-                                onSaveAndSendToReport = {
-                                    viewModel.saveEditedProof { savedItem ->
-                                        viewModel.attachSingleMediaToReport(savedItem.id)
-                                        navigateToTab(ReportRoute)
-                                    }
+                                onSaveEditedProof = { exportToGallery ->
+                                    viewModel.saveEditedProof(exportToGallery = exportToGallery)
                                 }
                             )
                         }
 
                         composable<ReportRoute> {
-                            val attached = uiState.mediaItems.filter { it.id in reportDraft.attachedMediaIds }
-                            val previewText = viewModel.buildFormattedReportText(attached)
+                            val previewText = viewModel.buildFormattedReportText()
                             ReportScreen(
                                 uiState = uiState,
+                                editorState = editorState,
                                 draft = reportDraft,
                                 previewText = previewText,
+                                onOpenOfflineWarning = { viewModel.openWarningModal(firstLaunch = false) },
                                 onReporterChange = { viewModel.updateReporterName(it) },
                                 onOffenderChange = { viewModel.updateOffenderName(it) },
-                                onMatchInfoChange = { viewModel.updateMatchInfo(it) },
+                                onGameChange = { viewModel.updateGameName(it) },
                                 onToggleReason = { viewModel.toggleReportReason(it) },
                                 onCustomReasonChange = { viewModel.updateCustomReason(it) },
-                                onNotesChange = { viewModel.updateReportNotes(it) },
                                 onToggleAttachMedia = { viewModel.toggleMediaAttachment(it) },
                                 onShareBundle = { viewModel.shareBundle(context) },
-                                onCopyConfirmed = { /* handled with snackbar if needed */ }
+                                onCopyConfirmed = { /* copy confirmed */ }
                             )
                         }
 
@@ -399,6 +376,7 @@ fun ReportKitApp(viewModel: ReportKitViewModel = viewModel()) {
                                 onDefaultReporterChange = { viewModel.setDefaultReporterId(it) },
                                 onDefaultTimerHoursChange = { viewModel.setDefaultTimerHours(it) },
                                 onToggleDeleteSourceAfterExport = { viewModel.setDeleteSourceAfterExport(it) },
+                                onSelectSaveDestinationMode = { viewModel.setSaveDestinationMode(it) },
                                 onReopenWarning = { viewModel.openWarningModal(firstLaunch = false) },
                                 onWipeAllMedia = { viewModel.wipeAllSandboxMedia() }
                             )
@@ -435,82 +413,5 @@ fun ReportKitApp(viewModel: ReportKitViewModel = viewModel()) {
                 onSplashFinished = { viewModel.onSplashFinished() }
             )
         }
-    }
-}
-
-@Composable
-private fun ReportKitTopBar(
-    hasWarning: Boolean,
-    onWarningClick: () -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(AmoledBlack)
-            .statusBarsPadding()
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Image(
-                    painter = painterResource(id = R.drawable.monkey_logo),
-                    contentDescription = "Monkey Group Logo",
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.size(34.dp)
-                )
-                Column {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = "ReportKit",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = TextPrimary
-                        )
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = SurfaceElevated,
-                            border = BorderStroke(1.dp, BorderSubtle)
-                        ) {
-                            Text(
-                                text = "OFFLINE",
-                                fontFamily = JetBrainsMonoFamily,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = CyanAccent,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
-                    Text(
-                        text = "by Monkey Group",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = TextSecondary
-                    )
-                }
-            }
-
-            IconButton(
-                onClick = onWarningClick,
-                modifier = Modifier
-                    .size(48.dp)
-                    .testTag("top_warning_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.WarningAmber,
-                    contentDescription = "Offline & Auto-Delete Notice",
-                    tint = if (hasWarning) AmberWarn else TextSecondary
-                )
-            }
-        }
-        HorizontalDivider(color = BorderSubtle, thickness = 0.8.dp)
     }
 }

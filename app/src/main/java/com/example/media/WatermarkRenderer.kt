@@ -9,6 +9,7 @@ import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import com.example.data.CropMode
 import com.example.data.WatermarkConfig
@@ -72,12 +73,12 @@ object WatermarkRenderer {
 
         val alphaInt = (config.opacity.coerceIn(0.15f, 1.0f) * 255f).roundToInt()
         val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb((alphaInt * 0.55f).roundToInt(), 0, 0, 0)
+            color = Color.argb((alphaInt * 0.65f).roundToInt(), 13, 13, 13)
         }
         val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = 2f
-            color = Color.argb((alphaInt * 0.7f).roundToInt(), 0, 229, 255)
+            color = Color.argb((alphaInt * 0.55f).roundToInt(), 255, 255, 255)
         }
         val rect = RectF(1f, 1f, totalW - 1f, totalH - 1f)
         canvas.drawRoundRect(rect, 12f * scale, 12f * scale, bgPaint)
@@ -131,18 +132,46 @@ object WatermarkRenderer {
         }
     }
 
-    /**
-     * Normalized device coordinates [-1f, 1f] for Media3 Crop(left, right, bottom, top).
-     */
     fun computeMedia3CropNdc(width: Int, height: Int, cropMode: CropMode): FloatArray? {
         if (cropMode == CropMode.ORIGINAL || width <= 0 || height <= 0) return null
         val rect = computeCropRect(width, height, cropMode)
         val left = (rect.left.toFloat() / width) * 2f - 1f
         val right = (rect.right.toFloat() / width) * 2f - 1f
-        // Media3 Crop uses bottom < top in NDC where -1 is bottom, +1 is top
         val topNdc = 1f - (rect.top.toFloat() / height) * 2f
         val bottomNdc = 1f - (rect.bottom.toFloat() / height) * 2f
         return floatArrayOf(left, right, bottomNdc, topNdc)
+    }
+
+    suspend fun captureVideoFrame(
+        context: Context,
+        sourceFile: File,
+        playheadMs: Long,
+        outputFile: File,
+        cropMode: CropMode,
+        watermark: WatermarkConfig,
+        qualityPercent: Int = 92
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val retriever = MediaMetadataRetriever()
+            val rawFrame = try {
+                retriever.setDataSource(sourceFile.absolutePath)
+                val timeUs = playheadMs.coerceAtLeast(0L) * 1000L
+                retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST)
+                    ?: retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    ?: error("Unable to extract video frame at playhead.")
+            } finally {
+                runCatching { retriever.release() }
+            }
+
+            saveBitmapWithCropAndWatermark(
+                context = context,
+                original = rawFrame,
+                outputFile = outputFile,
+                cropMode = cropMode,
+                watermark = watermark,
+                qualityPercent = qualityPercent
+            )
+        }
     }
 
     suspend fun processAndSaveImage(
@@ -156,45 +185,63 @@ object WatermarkRenderer {
         runCatching {
             val original = BitmapFactory.decodeFile(sourceFile.absolutePath)
                 ?: error("Unable to decode screenshot file.")
-            val cropRect = computeCropRect(original.width, original.height, cropMode)
-            val cropped = Bitmap.createBitmap(
-                original,
-                cropRect.left.coerceIn(0, original.width - 1),
-                cropRect.top.coerceIn(0, original.height - 1),
-                cropRect.width().coerceAtLeast(1),
-                cropRect.height().coerceAtLeast(1)
-            ).copy(Bitmap.Config.ARGB_8888, true)
-
-            if (original !== cropped) {
-                original.recycle()
-            }
-
-            val overlay = buildWatermarkOverlayBitmap(
+            saveBitmapWithCropAndWatermark(
                 context = context,
-                config = watermark,
-                referenceShortSidePx = min(cropped.width, cropped.height)
+                original = original,
+                outputFile = outputFile,
+                cropMode = cropMode,
+                watermark = watermark,
+                qualityPercent = qualityPercent
             )
-            if (overlay != null) {
-                val canvas = Canvas(cropped)
-                val margin = (min(cropped.width, cropped.height) * 0.03f).coerceAtLeast(12f)
-                val x = when (watermark.corner) {
-                    WatermarkCorner.TOP_LEFT, WatermarkCorner.BOTTOM_LEFT -> margin
-                    WatermarkCorner.TOP_RIGHT, WatermarkCorner.BOTTOM_RIGHT ->
-                        (cropped.width - overlay.width - margin).coerceAtLeast(0f)
-                }
-                val y = when (watermark.corner) {
-                    WatermarkCorner.TOP_LEFT, WatermarkCorner.TOP_RIGHT -> margin
-                    WatermarkCorner.BOTTOM_LEFT, WatermarkCorner.BOTTOM_RIGHT ->
-                        (cropped.height - overlay.height - margin).coerceAtLeast(0f)
-                }
-                canvas.drawBitmap(overlay, x, y, null)
-                overlay.recycle()
-            }
-
-            FileOutputStream(outputFile).use { fos ->
-                cropped.compress(Bitmap.CompressFormat.JPEG, qualityPercent.coerceIn(30, 100), fos)
-            }
-            cropped.recycle()
         }
+    }
+
+    private fun saveBitmapWithCropAndWatermark(
+        context: Context,
+        original: Bitmap,
+        outputFile: File,
+        cropMode: CropMode,
+        watermark: WatermarkConfig,
+        qualityPercent: Int
+    ) {
+        val cropRect = computeCropRect(original.width, original.height, cropMode)
+        val cropped = Bitmap.createBitmap(
+            original,
+            cropRect.left.coerceIn(0, original.width - 1),
+            cropRect.top.coerceIn(0, original.height - 1),
+            cropRect.width().coerceAtLeast(1),
+            cropRect.height().coerceAtLeast(1)
+        ).copy(Bitmap.Config.ARGB_8888, true)
+
+        if (original !== cropped) {
+            original.recycle()
+        }
+
+        val overlay = buildWatermarkOverlayBitmap(
+            context = context,
+            config = watermark,
+            referenceShortSidePx = min(cropped.width, cropped.height)
+        )
+        if (overlay != null) {
+            val canvas = Canvas(cropped)
+            val margin = (min(cropped.width, cropped.height) * 0.03f).coerceAtLeast(12f)
+            val x = when (watermark.corner) {
+                WatermarkCorner.TOP_LEFT, WatermarkCorner.BOTTOM_LEFT -> margin
+                WatermarkCorner.TOP_RIGHT, WatermarkCorner.BOTTOM_RIGHT ->
+                    (cropped.width - overlay.width - margin).coerceAtLeast(0f)
+            }
+            val y = when (watermark.corner) {
+                WatermarkCorner.TOP_LEFT, WatermarkCorner.TOP_RIGHT -> margin
+                WatermarkCorner.BOTTOM_LEFT, WatermarkCorner.BOTTOM_RIGHT ->
+                    (cropped.height - overlay.height - margin).coerceAtLeast(0f)
+            }
+            canvas.drawBitmap(overlay, x, y, null)
+            overlay.recycle()
+        }
+
+        FileOutputStream(outputFile).use { fos ->
+            cropped.compress(Bitmap.CompressFormat.JPEG, qualityPercent.coerceIn(30, 100), fos)
+        }
+        cropped.recycle()
     }
 }

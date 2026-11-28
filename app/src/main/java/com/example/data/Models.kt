@@ -14,6 +14,21 @@ enum class StaticSplashStyle(val label: String) {
     MADE_BY_MONKEY("Made by Monkey")
 }
 
+enum class SaveDestinationMode(val label: String) {
+    ASK("Ask"),
+    VAULT_ONLY("Only Vault"),
+    VAULT_AND_GALLERY("Gallery + Vault")
+}
+
+enum class EditorTool(val label: String) {
+    TRIM("Trim"),
+    SPEED("Speed"),
+    AUDIO("Audio"),
+    CROP("Crop"),
+    WATERMARK("Watermark"),
+    COMPRESS("Compress")
+}
+
 enum class CropMode(val label: String) {
     ORIGINAL("Original"),
     RATIO_16_9("16:9"),
@@ -36,7 +51,7 @@ enum class CompressionPreset(
 ) {
     DISCORD_20MB("Discord (< 20 MB)", "18.5 MB safe cap", 18.5),
     CHAT_16MB("Chat (< 16 MB)", "14.8 MB safe cap", 14.8),
-    BALANCED_720P("Balanced 720p", "~2.5 Mbps HD", null),
+    BALANCED_720P("720p", "~2.5 Mbps HD", null),
     CUSTOM_MB("Custom MB", "Set exact target", null)
 }
 
@@ -63,10 +78,26 @@ data class WatermarkConfig(
     val opacity: Float = 0.85f
 )
 
+data class EditorSnapshot(
+    val trimStartMs: Long,
+    val trimEndMs: Long,
+    val playbackSpeed: Float,
+    val isMuted: Boolean,
+    val cropMode: CropMode,
+    val watermark: WatermarkConfig,
+    val compressionPreset: CompressionPreset,
+    val resolution: VideoResolutionOption,
+    val qualityTier: QualityTier,
+    val customTargetMb: Float,
+    val imageQualityPercent: Int
+)
+
 data class EditorState(
     val selectedItemId: String? = null,
+    val activeTool: EditorTool? = null,
     val trimStartMs: Long = 0L,
     val trimEndMs: Long = 0L,
+    val playheadMs: Long = 0L,
     val playbackSpeed: Float = 1.0f,
     val isMuted: Boolean = false,
     val cropMode: CropMode = CropMode.ORIGINAL,
@@ -78,9 +109,40 @@ data class EditorState(
     val imageQualityPercent: Int = 85,
     val overrideTimerHours: Int = 24,
     val isExporting: Boolean = false,
+    val isCapturingFrame: Boolean = false,
     val exportProgress: Float = 0f,
-    val exportError: String? = null
-)
+    val exportError: String? = null,
+    val canUndo: Boolean = false,
+    val canRedo: Boolean = false
+) {
+    fun toSnapshot(): EditorSnapshot = EditorSnapshot(
+        trimStartMs = trimStartMs,
+        trimEndMs = trimEndMs,
+        playbackSpeed = playbackSpeed,
+        isMuted = isMuted,
+        cropMode = cropMode,
+        watermark = watermark,
+        compressionPreset = compressionPreset,
+        resolution = resolution,
+        qualityTier = qualityTier,
+        customTargetMb = customTargetMb,
+        imageQualityPercent = imageQualityPercent
+    )
+
+    fun applySnapshot(snapshot: EditorSnapshot): EditorState = copy(
+        trimStartMs = snapshot.trimStartMs,
+        trimEndMs = snapshot.trimEndMs,
+        playbackSpeed = snapshot.playbackSpeed,
+        isMuted = snapshot.isMuted,
+        cropMode = snapshot.cropMode,
+        watermark = snapshot.watermark,
+        compressionPreset = snapshot.compressionPreset,
+        resolution = snapshot.resolution,
+        qualityTier = snapshot.qualityTier,
+        customTargetMb = snapshot.customTargetMb,
+        imageQualityPercent = snapshot.imageQualityPercent
+    )
+}
 
 data class CompressionEstimate(
     val originalBytes: Long,
@@ -98,7 +160,8 @@ data class UserSettings(
     val firstLaunchWarningAcknowledged: Boolean = false,
     val defaultTimerHours: Int = 24,
     val defaultReporterId: String = "",
-    val deleteSourceAfterExport: Boolean = false
+    val deleteSourceAfterExport: Boolean = false,
+    val saveDestinationMode: SaveDestinationMode = SaveDestinationMode.ASK
 )
 
 object CompressionCalculator {
@@ -196,6 +259,17 @@ object FormatUtils {
         }
     }
 
+    fun formatBytesCompact(bytes: Long): String {
+        val safe = max(0L, bytes)
+        return when {
+            safe >= 1_000_000_000L -> String.format("%.2f GB", safe / 1_000_000_000.0)
+            safe >= 100_000_000L -> String.format("%.0f MB", safe / 1_000_000.0)
+            safe >= 1_000_000L -> String.format("%.1f MB", safe / 1_000_000.0)
+            safe >= 1_000L -> String.format("%.0f KB", safe / 1_000.0)
+            else -> "$safe B"
+        }
+    }
+
     fun formatRemainingTime(expiresAtMillis: Long, nowMillis: Long = System.currentTimeMillis()): String {
         val diff = max(0L, expiresAtMillis - nowMillis)
         val totalMinutes = diff / 60_000L
@@ -204,7 +278,7 @@ object FormatUtils {
         val minutes = totalMinutes % 60L
         return when {
             diff <= 0L -> "Expired"
-            days > 0L -> "${days}d ${hours}h"
+            days > 0L -> "${days}d ${String.format("%02d", hours)}h"
             hours > 0L -> "${hours}h ${minutes}m"
             else -> "${max(1L, minutes)}m"
         }
@@ -216,6 +290,15 @@ object FormatUtils {
         val seconds = totalSec % 60L
         val tenths = (ms % 1000L) / 100L
         return String.format("%d:%02d.%d", minutes, seconds, tenths)
+    }
+
+    fun formatTimecodeMs(ms: Long): String {
+        val safe = max(0L, ms)
+        val totalSec = safe / 1000L
+        val minutes = totalSec / 60L
+        val seconds = totalSec % 60L
+        val centis = (safe % 1000L) / 10L
+        return String.format("%d:%02d.%02d", minutes, seconds, centis)
     }
 
     fun formatTimerHours(hours: Int): String {

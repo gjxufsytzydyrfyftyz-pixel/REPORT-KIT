@@ -7,23 +7,23 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.dp
 
-private val ReportKitDarkColorScheme = darkColorScheme(
-    primary = CyanAccent,
+private val ReportKitMonochromeColorScheme = darkColorScheme(
+    primary = PureWhite,
     onPrimary = AmoledBlack,
-    primaryContainer = CyanContainer,
-    onPrimaryContainer = CyanAccent,
-    secondary = CyanSoft,
+    primaryContainer = SurfaceElevated,
+    onPrimaryContainer = PureWhite,
+    secondary = SoftWhite,
     onSecondary = AmoledBlack,
-    secondaryContainer = SurfaceHighest,
-    onSecondaryContainer = TextPrimary,
-    tertiary = EmeraldSafe,
+    secondaryContainer = SurfaceElevated,
+    onSecondaryContainer = PureWhite,
+    tertiary = PureWhite,
     onTertiary = AmoledBlack,
     background = AmoledBlack,
-    onBackground = TextPrimary,
+    onBackground = PureWhite,
     surface = SurfaceCard,
-    onSurface = TextPrimary,
+    onSurface = PureWhite,
     surfaceVariant = SurfaceElevated,
-    onSurfaceVariant = TextSecondary,
+    onSurfaceVariant = MutedGray,
     surfaceContainerLowest = AmoledBlack,
     surfaceContainerLow = SurfaceCard,
     surfaceContainer = SurfaceElevated,
@@ -32,7 +32,7 @@ private val ReportKitDarkColorScheme = darkColorScheme(
     outline = BorderSubtle,
     outlineVariant = BorderSubtle,
     error = CrimsonAlert,
-    onError = TextPrimary,
+    onError = PureWhite,
     errorContainer = CrimsonContainer,
     onErrorContainer = CrimsonAlert
 )
@@ -48,7 +48,7 @@ val ReportKitShapes = Shapes(
 @Composable
 fun ReportKitTheme(content: @Composable () -> Unit) {
     MaterialTheme(
-        colorScheme = ReportKitDarkColorScheme,
+        colorScheme = ReportKitMonochromeColorScheme,
         typography = ReportKitTypography,
         shapes = ReportKitShapes,
         content = content

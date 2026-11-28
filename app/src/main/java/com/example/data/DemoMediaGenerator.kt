@@ -15,6 +15,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import kotlin.math.cos
+import kotlin.math.max
 import kotlin.math.sin
 
 object DemoMediaGenerator {
@@ -40,7 +41,8 @@ object DemoMediaGenerator {
             val fps = 24
             val durationSeconds = 5
             val totalFrames = fps * durationSeconds
-            val bitRate = 1_600_000
+            val frameDurationUs = 1_000_000L / fps
+            val bitRate = 1_400_000
 
             val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
                 setInteger(
@@ -60,7 +62,56 @@ object DemoMediaGenerator {
             val muxer = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             var trackIndex = -1
             var muxerStarted = false
+            var emittedFrames = 0L
+            var lastPtsUs = -1L
             val bufferInfo = MediaCodec.BufferInfo()
+
+            fun drain(endOfStream: Boolean) {
+                val timeoutUs = if (endOfStream) 20_000L else 2_000L
+                val maxLoops = if (endOfStream) 300 else 60
+                var loops = 0
+                while (loops < maxLoops) {
+                    loops++
+                    val outputBufferIndex = encoder.dequeueOutputBuffer(bufferInfo, timeoutUs)
+                    when {
+                        outputBufferIndex == MediaCodec.INFO_TRY_AGAIN_LATER -> {
+                            if (!endOfStream) break
+                        }
+                        outputBufferIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                            if (!muxerStarted) {
+                                val newFormat = encoder.outputFormat
+                                trackIndex = muxer.addTrack(newFormat)
+                                muxer.start()
+                                muxerStarted = true
+                            }
+                        }
+                        outputBufferIndex >= 0 -> {
+                            val encodedData: ByteBuffer? = encoder.getOutputBuffer(outputBufferIndex)
+                            val isConfig = (bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
+                            if (encodedData != null && !isConfig && bufferInfo.size > 0 && muxerStarted) {
+                                val computedPts = emittedFrames * frameDurationUs
+                                val monotonicPts = max(lastPtsUs + frameDurationUs, computedPts)
+                                lastPtsUs = monotonicPts
+                                emittedFrames++
+
+                                val writeInfo = MediaCodec.BufferInfo().apply {
+                                    offset = bufferInfo.offset
+                                    size = bufferInfo.size
+                                    presentationTimeUs = monotonicPts
+                                    flags = bufferInfo.flags
+                                }
+                                encodedData.position(bufferInfo.offset)
+                                encodedData.limit(bufferInfo.offset + bufferInfo.size)
+                                muxer.writeSampleData(trackIndex, encodedData, writeInfo)
+                            }
+                            encoder.releaseOutputBuffer(outputBufferIndex, false)
+                            if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                                break
+                            }
+                        }
+                    }
+                }
+            }
 
             try {
                 for (frameIndex in 0 until totalFrames) {
@@ -70,21 +121,11 @@ object DemoMediaGenerator {
                     } finally {
                         inputSurface.unlockCanvasAndPost(canvas)
                     }
-                    drainEncoder(encoder, muxer, bufferInfo, endOfStream = false, trackIndexHolder = { idx ->
-                        if (idx >= 0) {
-                            trackIndex = idx
-                            muxerStarted = true
-                        }
-                    }, getTrackIndex = { trackIndex }, isMuxerStarted = { muxerStarted })
+                    drain(endOfStream = false)
                 }
 
                 encoder.signalEndOfInputStream()
-                drainEncoder(encoder, muxer, bufferInfo, endOfStream = true, trackIndexHolder = { idx ->
-                    if (idx >= 0) {
-                        trackIndex = idx
-                        muxerStarted = true
-                    }
-                }, getTrackIndex = { trackIndex }, isMuxerStarted = { muxerStarted })
+                drain(endOfStream = true)
             } finally {
                 runCatching { encoder.stop() }
                 runCatching { encoder.release() }
@@ -97,50 +138,6 @@ object DemoMediaGenerator {
         }
     }
 
-    private fun drainEncoder(
-        encoder: MediaCodec,
-        muxer: MediaMuxer,
-        bufferInfo: MediaCodec.BufferInfo,
-        endOfStream: Boolean,
-        trackIndexHolder: (Int) -> Unit,
-        getTrackIndex: () -> Int,
-        isMuxerStarted: () -> Boolean
-    ) {
-        val timeoutUs = if (endOfStream) 10_000L else 2_000L
-        var loops = 0
-        while (loops < 60) {
-            loops++
-            val outputBufferIndex = encoder.dequeueOutputBuffer(bufferInfo, timeoutUs)
-            when {
-                outputBufferIndex == MediaCodec.INFO_TRY_AGAIN_LATER -> {
-                    if (!endOfStream) break
-                }
-                outputBufferIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                    if (!isMuxerStarted()) {
-                        val newFormat = encoder.outputFormat
-                        val idx = muxer.addTrack(newFormat)
-                        muxer.start()
-                        trackIndexHolder(idx)
-                    }
-                }
-                outputBufferIndex >= 0 -> {
-                    val encodedData: ByteBuffer? = encoder.getOutputBuffer(outputBufferIndex)
-                    if (encodedData != null && (bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
-                        if (bufferInfo.size > 0 && isMuxerStarted()) {
-                            encodedData.position(bufferInfo.offset)
-                            encodedData.limit(bufferInfo.offset + bufferInfo.size)
-                            muxer.writeSampleData(getTrackIndex(), encodedData, bufferInfo)
-                        }
-                    }
-                    encoder.releaseOutputBuffer(outputBufferIndex, false)
-                    if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
-                        break
-                    }
-                }
-            }
-        }
-    }
-
     private fun drawTacticalFrame(
         canvas: Canvas,
         width: Int,
@@ -149,10 +146,10 @@ object DemoMediaGenerator {
         totalFrames: Int
     ) {
         val progress = frameIndex.toFloat() / totalFrames.coerceAtLeast(1).toFloat()
-        canvas.drawColor(Color.rgb(10, 14, 22))
+        canvas.drawColor(Color.rgb(8, 8, 10))
 
         val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(36, 0, 229, 255)
+            color = Color.argb(32, 255, 255, 255)
             strokeWidth = 1.5f
         }
         val step = width / 10f
@@ -167,18 +164,16 @@ object DemoMediaGenerator {
             y += step
         }
 
-        // Horizon arena box
         val arenaPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(22, 29, 44)
+            color = Color.rgb(20, 20, 24)
             style = Paint.Style.FILL
         }
         canvas.drawRect(0f, height * 0.56f, width.toFloat(), height.toFloat(), arenaPaint)
 
-        // Moving player silhouette target
         val targetX = width * (0.22f + 0.56f * (0.5f + 0.5f * sin(progress * 6.28f)))
         val targetY = height * (0.46f + 0.08f * cos(progress * 12.56f))
         val targetPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(255, 69, 58)
+            color = Color.rgb(245, 245, 247)
             style = Paint.Style.FILL
         }
         canvas.drawRoundRect(
@@ -188,11 +183,10 @@ object DemoMediaGenerator {
             targetPaint
         )
 
-        // Crosshair
         val cx = width / 2f
         val cy = height / 2f
         val crossPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(0, 229, 255)
+            color = Color.WHITE
             strokeWidth = 3f
             style = Paint.Style.STROKE
         }
@@ -202,20 +196,19 @@ object DemoMediaGenerator {
         canvas.drawLine(cx, cy - 34f, cx, cy - 12f, crossPaint)
         canvas.drawLine(cx, cy + 12f, cx, cy + 34f, crossPaint)
 
-        // HUD Telemetry overlay
-        val hudBg = Paint().apply { color = Color.argb(170, 0, 0, 0) }
+        val hudBg = Paint().apply { color = Color.argb(185, 0, 0, 0) }
         canvas.drawRoundRect(RectF(20f, 18f, 340f, 84f), 10f, 10f, hudBg)
         val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
             textSize = 20f
             isFakeBoldText = true
         }
-        val accentPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(0, 229, 255)
+        val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(160, 160, 168)
             textSize = 18f
         }
         canvas.drawText("MATCH REC • SUS_PLAYER_99", 34f, 46f, textPaint)
-        val sec = (frameIndex / 24f)
-        canvas.drawText(String.format("T+ %05.2fs  |  PING 28ms", sec), 34f, 72f, accentPaint)
+        val sec = frameIndex / 24f
+        canvas.drawText(String.format("T+ %05.2fs  |  PING 28ms", sec), 34f, 72f, subPaint)
     }
 }

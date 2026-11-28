@@ -87,4 +87,32 @@ class ExampleRobolectricTest {
         assertEquals("3d", FormatUtils.formatTimerHours(72))
         assertEquals("6h", FormatUtils.formatTimerHours(6))
     }
+
+    @Test
+    fun `formatted report text contains only clean required fields`() {
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        val vm = com.example.ui.ReportKitViewModel(app)
+        vm.updateReporterName("RektNinja#1337")
+        vm.updateOffenderName("SusPlayer_99")
+        vm.toggleReportReason("Mixpack")
+        vm.updateCustomReason("kos")
+        vm.updateGameName("The Cursed Dinosaur Isle")
+
+        val outputWithGame = vm.buildFormattedReportText()
+        assertEquals(
+            "My Name: RektNinja#1337\nOffender: SusPlayer_99\nReason: Mixpack, kos\nGame: The Cursed Dinosaur Isle",
+            outputWithGame
+        )
+        assertFalse(outputWithGame.contains("ReportKit"))
+        assertFalse(outputWithGame.contains("PLAYER REPORT BUNDLE"))
+        assertFalse(outputWithGame.contains("Timestamp:"))
+        assertFalse(outputWithGame.contains("Proof Attached:"))
+
+        vm.updateGameName("")
+        val outputWithoutGame = vm.buildFormattedReportText()
+        assertEquals(
+            "My Name: RektNinja#1337\nOffender: SusPlayer_99\nReason: Mixpack, kos",
+            outputWithoutGame
+        )
+    }
 }

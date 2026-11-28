@@ -178,6 +178,45 @@ class SandboxRepository(private val context: Context) {
         return File(sandboxDir, "$id.$extension")
     }
 
+    suspend fun saveToGallery(
+        file: File,
+        kind: MediaKind,
+        displayName: String
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (!file.exists()) return@withContext false
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q) {
+            return@withContext false
+        }
+        runCatching {
+            val resolver = context.contentResolver
+            val mimeType = if (kind == MediaKind.VIDEO) "video/mp4" else "image/jpeg"
+            val relativePath = if (kind == MediaKind.VIDEO) {
+                "${android.os.Environment.DIRECTORY_MOVIES}/ReportKit"
+            } else {
+                "${android.os.Environment.DIRECTORY_PICTURES}/ReportKit"
+            }
+            val collection = if (kind == MediaKind.VIDEO) {
+                android.provider.MediaStore.Video.Media.getContentUri(android.provider.MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            } else {
+                android.provider.MediaStore.Images.Media.getContentUri(android.provider.MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            }
+            val values = android.content.ContentValues().apply {
+                put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, displayName)
+                put(android.provider.MediaStore.MediaColumns.MIME_TYPE, mimeType)
+                put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
+                put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            val uri = resolver.insert(collection, values) ?: return@runCatching false
+            resolver.openOutputStream(uri)?.use { out ->
+                file.inputStream().use { input -> input.copyTo(out) }
+            }
+            values.clear()
+            values.put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+            true
+        }.getOrDefault(false)
+    }
+
     suspend fun createReportBundle(
         reporterName: String,
         offenderName: String,

@@ -11,7 +11,6 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -47,12 +46,10 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.StaticSplashStyle
 import com.example.ui.theme.AmoledBlack
-import com.example.ui.theme.CyanAccent
 import com.example.ui.theme.JetBrainsMonoFamily
+import com.example.ui.theme.MutedGray
+import com.example.ui.theme.PureWhite
 import com.example.ui.theme.SpaceGroteskFamily
-import com.example.ui.theme.TextMuted
-import com.example.ui.theme.TextPrimary
-import com.example.ui.theme.TextSecondary
 import kotlinx.coroutines.delay
 
 @Composable
@@ -75,15 +72,15 @@ fun ReportKitSplashScreen(
 private fun AnimatedSplashContent(onSplashFinished: () -> Unit) {
     var showLogoPhase by remember { mutableStateOf(false) }
     val preRevealAlpha = remember { Animatable(0f) }
-    val logoScale = remember { Animatable(0.72f) }
+    val logoScale = remember { Animatable(0.75f) }
     val logoAlpha = remember { Animatable(0f) }
     val titleAlpha = remember { Animatable(0f) }
     val exitAlpha = remember { Animatable(1f) }
 
-    val pulseTransition = rememberInfiniteTransition(label = "cyan_glow")
+    val pulseTransition = rememberInfiniteTransition(label = "mono_glow")
     val glowAlpha by pulseTransition.animateFloat(
-        initialValue = 0.25f,
-        targetValue = 0.65f,
+        initialValue = 0.14f,
+        targetValue = 0.36f,
         animationSpec = infiniteRepeatable(
             animation = tween(900, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
@@ -92,12 +89,10 @@ private fun AnimatedSplashContent(onSplashFinished: () -> Unit) {
     )
 
     LaunchedEffect(Unit) {
-        // Phase 1: "REPORT KIT" sleek fade-in on pure #000000 (0.0s - 0.9s)
         preRevealAlpha.animateTo(0.85f, tween(450))
         delay(350)
         preRevealAlpha.animateTo(0f, tween(200))
 
-        // Phase 2: Monkey Group logo spring + ReportKit branding (0.9s - 2.7s)
         showLogoPhase = true
         logoAlpha.animateTo(1f, tween(280))
         logoScale.animateTo(
@@ -110,7 +105,6 @@ private fun AnimatedSplashContent(onSplashFinished: () -> Unit) {
         titleAlpha.animateTo(1f, tween(350))
         delay(1250)
 
-        // Phase 3: Clean fade-out into Vault (~3.0s total)
         exitAlpha.animateTo(0f, tween(260))
         onSplashFinished()
     }
@@ -136,7 +130,7 @@ private fun AnimatedSplashContent(onSplashFinished: () -> Unit) {
                 fontWeight = FontWeight.Medium,
                 fontSize = 26.sp,
                 letterSpacing = 7.sp,
-                color = TextSecondary.copy(alpha = preRevealAlpha.value)
+                color = MutedGray.copy(alpha = preRevealAlpha.value)
             )
         } else {
             Column(
@@ -151,7 +145,7 @@ private fun AnimatedSplashContent(onSplashFinished: () -> Unit) {
                             .background(
                                 brush = Brush.radialGradient(
                                     colors = listOf(
-                                        CyanAccent.copy(alpha = glowAlpha * 0.45f),
+                                        PureWhite.copy(alpha = glowAlpha),
                                         Color.Transparent
                                     )
                                 ),
@@ -177,7 +171,7 @@ private fun AnimatedSplashContent(onSplashFinished: () -> Unit) {
                     fontWeight = FontWeight.Bold,
                     fontSize = 32.sp,
                     letterSpacing = (-0.5).sp,
-                    color = TextPrimary.copy(alpha = titleAlpha.value)
+                    color = PureWhite.copy(alpha = titleAlpha.value)
                 )
 
                 Spacer(modifier = Modifier.height(4.dp))
@@ -188,7 +182,7 @@ private fun AnimatedSplashContent(onSplashFinished: () -> Unit) {
                     fontWeight = FontWeight.Medium,
                     fontSize = 12.sp,
                     letterSpacing = 0.8.sp,
-                    color = TextSecondary.copy(alpha = titleAlpha.value)
+                    color = MutedGray.copy(alpha = titleAlpha.value)
                 )
             }
         }
@@ -198,7 +192,7 @@ private fun AnimatedSplashContent(onSplashFinished: () -> Unit) {
             fontFamily = JetBrainsMonoFamily,
             fontSize = 10.sp,
             letterSpacing = 1.6.sp,
-            color = TextMuted.copy(alpha = 0.7f),
+            color = MutedGray.copy(alpha = 0.7f),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = 28.dp)
@@ -245,7 +239,7 @@ private fun StaticSplashContent(
                     Text(
                         text = "Monkey Group",
                         style = MaterialTheme.typography.titleMedium,
-                        color = TextSecondary
+                        color = MutedGray
                     )
                 }
             }
@@ -257,7 +251,7 @@ private fun StaticSplashContent(
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 24.sp,
                     letterSpacing = 0.8.sp,
-                    color = TextPrimary,
+                    color = PureWhite,
                     modifier = Modifier.testTag("made_by_monkey_text")
                 )
             }

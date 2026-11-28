@@ -10,7 +10,9 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.CompressionCalculator
 import com.example.data.CompressionPreset
 import com.example.data.CropMode
+import com.example.data.EditorSnapshot
 import com.example.data.EditorState
+import com.example.data.EditorTool
 import com.example.data.FormatUtils
 import com.example.data.ImportResult
 import com.example.data.MediaKind
@@ -18,6 +20,7 @@ import com.example.data.QualityTier
 import com.example.data.ReportBundleEntity
 import com.example.data.SandboxMediaEntity
 import com.example.data.SandboxRepository
+import com.example.data.SaveDestinationMode
 import com.example.data.SettingsRepository
 import com.example.data.StaticSplashStyle
 import com.example.data.UserSettings
@@ -36,18 +39,14 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import java.util.UUID
 
 data class ReportDraftState(
     val reporterName: String = "",
     val offenderName: String = "",
-    val matchInfo: String = "",
+    val gameName: String = "",
     val selectedReasons: Set<String> = emptySet(),
     val customReason: String = "",
-    val notes: String = "",
     val attachedMediaIds: Set<String> = emptySet()
 )
 
@@ -101,6 +100,9 @@ class ReportKitViewModel(application: Application) : AndroidViewModel(applicatio
     private val _reportDraft = MutableStateFlow(ReportDraftState())
     val reportDraft: StateFlow<ReportDraftState> = _reportDraft.asStateFlow()
 
+    private val undoStack = ArrayDeque<EditorSnapshot>()
+    private val redoStack = ArrayDeque<EditorSnapshot>()
+
     private var hasCheckedInitialWarning = false
     private var hasSeededReporterName = false
 
@@ -118,8 +120,7 @@ class ReportKitViewModel(application: Application) : AndroidViewModel(applicatio
             }
         }
         val validMedia = media.filter { File(it.filePath).exists() }
-        val used = validMedia.sumOf { File(it.filePath).length() } +
-            bundles.sumOf { File(it.summaryFilePath).takeIf { f -> f.exists() }?.length() ?: 0L }
+        val used = validMedia.sumOf { File(it.filePath).length() }
 
         MainUiState(
             settings = settings,
@@ -238,7 +239,7 @@ class ReportKitViewModel(application: Application) : AndroidViewModel(applicatio
             val timerHours = uiState.value.settings.defaultTimerHours
             when (val res = sandboxRepo.importDemoMedia(kind, timerHours)) {
                 is ImportResult.Success -> {
-                    _statusMessage.value = "Created ${res.item.displayName} in sandbox."
+                    _statusMessage.value = "Added ${res.item.displayName} to sandbox."
                 }
                 is ImportResult.SandboxFull -> {
                     _sandboxFullAlert.value = SandboxFullAlert(res.usedBytes, res.incomingBytes)
@@ -255,6 +256,8 @@ class ReportKitViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             sandboxRepo.deleteMediaById(id)
             if (_editorState.value.selectedItemId == id) {
+                undoStack.clear()
+                redoStack.clear()
                 _editorState.value = EditorState(overrideTimerHours = uiState.value.settings.defaultTimerHours)
             }
             _reportDraft.update { it.copy(attachedMediaIds = it.attachedMediaIds - id) }
@@ -269,6 +272,8 @@ class ReportKitViewModel(application: Application) : AndroidViewModel(applicatio
             if (removed != null) {
                 _reportDraft.update { it.copy(attachedMediaIds = it.attachedMediaIds - removed.id) }
                 if (_editorState.value.selectedItemId == removed.id) {
+                    undoStack.clear()
+                    redoStack.clear()
                     _editorState.value = EditorState(overrideTimerHours = uiState.value.settings.defaultTimerHours)
                 }
                 _statusMessage.value = "Purged oldest item: ${removed.displayName} (${FormatUtils.formatBytes(removed.sizeBytes)})"
@@ -281,20 +286,26 @@ class ReportKitViewModel(application: Application) : AndroidViewModel(applicatio
     fun wipeAllSandboxMedia() {
         viewModelScope.launch {
             sandboxRepo.wipeAllSandboxMedia()
+            undoStack.clear()
+            redoStack.clear()
             _editorState.value = EditorState(overrideTimerHours = uiState.value.settings.defaultTimerHours)
             _reportDraft.update { it.copy(attachedMediaIds = emptySet()) }
-            _statusMessage.value = "Wiped all local sandbox clips and report bundles."
+            _statusMessage.value = "Wiped all local sandbox clips and bundles."
         }
     }
 
-    // --- Editor Selection & Controls ---
+    // --- Refined Editor Selection, Undo/Redo & Tools ---
 
     fun selectMediaForEditor(item: SandboxMediaEntity) {
+        undoStack.clear()
+        redoStack.clear()
         val defaultHours = uiState.value.settings.defaultTimerHours
         _editorState.value = EditorState(
             selectedItemId = item.id,
+            activeTool = null,
             trimStartMs = 0L,
             trimEndMs = item.durationMs.coerceAtLeast(1000L),
+            playheadMs = 0L,
             playbackSpeed = 1.0f,
             isMuted = false,
             cropMode = CropMode.ORIGINAL,
@@ -304,32 +315,83 @@ class ReportKitViewModel(application: Application) : AndroidViewModel(applicatio
             qualityTier = QualityTier.STANDARD,
             customTargetMb = 12f,
             imageQualityPercent = 85,
-            overrideTimerHours = defaultHours
+            overrideTimerHours = defaultHours,
+            canUndo = false,
+            canRedo = false
         )
     }
 
+    fun toggleEditorTool(tool: EditorTool) {
+        _editorState.update { state ->
+            state.copy(activeTool = if (state.activeTool == tool) null else tool)
+        }
+    }
+
+    fun updatePlayheadMs(ms: Long) {
+        _editorState.update { it.copy(playheadMs = ms.coerceAtLeast(0L)) }
+    }
+
+    private fun recordSnapshotAndUpdate(transform: (EditorState) -> EditorState) {
+        _editorState.update { current ->
+            val snapshot = current.toSnapshot()
+            if (undoStack.lastOrNull() != snapshot) {
+                undoStack.addLast(snapshot)
+                if (undoStack.size > 30) undoStack.removeFirst()
+                redoStack.clear()
+            }
+            transform(current).copy(
+                canUndo = undoStack.isNotEmpty(),
+                canRedo = redoStack.isNotEmpty()
+            )
+        }
+    }
+
+    fun undoEditorEdit() {
+        val prev = undoStack.removeLastOrNull() ?: return
+        _editorState.update { current ->
+            redoStack.addLast(current.toSnapshot())
+            current.applySnapshot(prev).copy(
+                canUndo = undoStack.isNotEmpty(),
+                canRedo = redoStack.isNotEmpty()
+            )
+        }
+    }
+
+    fun redoEditorEdit() {
+        val next = redoStack.removeLastOrNull() ?: return
+        _editorState.update { current ->
+            undoStack.addLast(current.toSnapshot())
+            current.applySnapshot(next).copy(
+                canUndo = undoStack.isNotEmpty(),
+                canRedo = redoStack.isNotEmpty()
+            )
+        }
+    }
+
     fun updateTrimRange(startMs: Long, endMs: Long) {
-        _editorState.update { it.copy(trimStartMs = startMs, trimEndMs = endMs.coerceAtLeast(startMs + 250L)) }
+        recordSnapshotAndUpdate {
+            it.copy(trimStartMs = startMs, trimEndMs = endMs.coerceAtLeast(startMs + 250L))
+        }
     }
 
     fun updatePlaybackSpeed(speed: Float) {
-        _editorState.update { it.copy(playbackSpeed = speed) }
+        recordSnapshotAndUpdate { it.copy(playbackSpeed = speed) }
     }
 
     fun toggleMute(muted: Boolean) {
-        _editorState.update { it.copy(isMuted = muted) }
+        recordSnapshotAndUpdate { it.copy(isMuted = muted) }
     }
 
     fun updateCropMode(cropMode: CropMode) {
-        _editorState.update { it.copy(cropMode = cropMode) }
+        recordSnapshotAndUpdate { it.copy(cropMode = cropMode) }
     }
 
     fun updateWatermarkEnabled(enabled: Boolean) {
-        _editorState.update { it.copy(watermark = it.watermark.copy(enabled = enabled)) }
+        recordSnapshotAndUpdate { it.copy(watermark = it.watermark.copy(enabled = enabled)) }
     }
 
     fun updateWatermarkImage(uri: Uri?) {
-        _editorState.update {
+        recordSnapshotAndUpdate {
             it.copy(
                 watermark = it.watermark.copy(
                     enabled = if (uri != null) true else it.watermark.enabled,
@@ -340,51 +402,127 @@ class ReportKitViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun updateWatermarkText(text: String) {
-        _editorState.update { it.copy(watermark = it.watermark.copy(textTag = text)) }
+        recordSnapshotAndUpdate { it.copy(watermark = it.watermark.copy(textTag = text)) }
     }
 
     fun updateWatermarkCorner(corner: WatermarkCorner) {
-        _editorState.update { it.copy(watermark = it.watermark.copy(corner = corner)) }
+        recordSnapshotAndUpdate { it.copy(watermark = it.watermark.copy(corner = corner)) }
     }
 
     fun updateWatermarkSize(scale: Float) {
-        _editorState.update { it.copy(watermark = it.watermark.copy(sizeScale = scale)) }
+        recordSnapshotAndUpdate { it.copy(watermark = it.watermark.copy(sizeScale = scale)) }
     }
 
     fun updateWatermarkOpacity(opacity: Float) {
-        _editorState.update { it.copy(watermark = it.watermark.copy(opacity = opacity)) }
+        recordSnapshotAndUpdate { it.copy(watermark = it.watermark.copy(opacity = opacity)) }
     }
 
     fun updateCompressionPreset(preset: CompressionPreset) {
-        val updatedRes = when (preset) {
-            CompressionPreset.CHAT_16MB -> VideoResolutionOption.RES_480P
-            CompressionPreset.BALANCED_720P, CompressionPreset.DISCORD_20MB -> VideoResolutionOption.RES_720P
-            CompressionPreset.CUSTOM_MB -> _editorState.value.resolution
+        recordSnapshotAndUpdate {
+            val updatedRes = when (preset) {
+                CompressionPreset.CHAT_16MB -> VideoResolutionOption.RES_480P
+                CompressionPreset.BALANCED_720P, CompressionPreset.DISCORD_20MB -> VideoResolutionOption.RES_720P
+                CompressionPreset.CUSTOM_MB -> it.resolution
+            }
+            it.copy(compressionPreset = preset, resolution = updatedRes)
         }
-        _editorState.update { it.copy(compressionPreset = preset, resolution = updatedRes) }
     }
 
     fun updateResolution(option: VideoResolutionOption) {
-        _editorState.update { it.copy(resolution = option) }
+        recordSnapshotAndUpdate { it.copy(resolution = option) }
     }
 
     fun updateQualityTier(tier: QualityTier) {
-        _editorState.update { it.copy(qualityTier = tier) }
+        recordSnapshotAndUpdate { it.copy(qualityTier = tier) }
     }
 
     fun updateCustomTargetMb(mb: Float) {
-        _editorState.update { it.copy(customTargetMb = mb.coerceIn(2f, 100f)) }
+        recordSnapshotAndUpdate { it.copy(customTargetMb = mb.coerceIn(2f, 100f)) }
     }
 
     fun updateImageQuality(percent: Int) {
-        _editorState.update { it.copy(imageQualityPercent = percent.coerceIn(30, 100)) }
+        recordSnapshotAndUpdate { it.copy(imageQualityPercent = percent.coerceIn(30, 100)) }
     }
 
     fun updateEditorTimerHours(hours: Int) {
         _editorState.update { it.copy(overrideTimerHours = hours.coerceIn(1, 72)) }
     }
 
-    fun saveEditedProof(onSavedAndAttach: ((SandboxMediaEntity) -> Unit)? = null) {
+    fun captureFrameAtPlayhead() {
+        val state = _editorState.value
+        val source = uiState.value.mediaItems.firstOrNull { it.id == state.selectedItemId } ?: return
+        if (state.isCapturingFrame) return
+
+        viewModelScope.launch {
+            val currentUsed = sandboxRepo.currentSandboxUsedBytes()
+            val estimatedFrameBytes = 350_000L
+            if (currentUsed + estimatedFrameBytes > CompressionCalculator.SANDBOX_LIMIT_BYTES) {
+                _sandboxFullAlert.value = SandboxFullAlert(currentUsed, estimatedFrameBytes)
+                return@launch
+            }
+
+            _editorState.update { it.copy(isCapturingFrame = true) }
+            val outId = UUID.randomUUID().toString()
+            val outFile = sandboxRepo.createSandboxOutputFile(outId, "jpg")
+            val captureResult = if (source.mediaType == MediaKind.VIDEO.name) {
+                WatermarkRenderer.captureVideoFrame(
+                    context = getApplication(),
+                    sourceFile = File(source.filePath),
+                    playheadMs = state.playheadMs,
+                    outputFile = outFile,
+                    cropMode = state.cropMode,
+                    watermark = state.watermark
+                )
+            } else {
+                WatermarkRenderer.processAndSaveImage(
+                    context = getApplication(),
+                    sourceFile = File(source.filePath),
+                    outputFile = outFile,
+                    cropMode = state.cropMode,
+                    watermark = state.watermark,
+                    qualityPercent = state.imageQualityPercent
+                )
+            }
+
+            if (captureResult.isSuccess) {
+                val baseName = source.displayName.substringBeforeLast(".")
+                val timeTag = FormatUtils.formatDurationMs(state.playheadMs).replace(":", "-")
+                val shotName = "${baseName}_frame_${timeTag}.jpg"
+                when (val reg = sandboxRepo.registerProcessedFile(
+                    id = outId,
+                    displayName = shotName,
+                    kind = MediaKind.IMAGE,
+                    file = outFile,
+                    timerHours = state.overrideTimerHours,
+                    sourceParentId = null,
+                    compressionSummary = "Frame @ ${FormatUtils.formatDurationMs(state.playheadMs)}",
+                    deleteSourceIfRequested = false
+                )) {
+                    is ImportResult.Success -> {
+                        attachSingleMediaToReport(reg.item.id)
+                        _statusMessage.value = "Captured frame @ ${FormatUtils.formatDurationMs(state.playheadMs)} & attached to Report."
+                    }
+                    is ImportResult.SandboxFull -> {
+                        outFile.delete()
+                        _sandboxFullAlert.value = SandboxFullAlert(reg.usedBytes, reg.incomingBytes)
+                    }
+                    is ImportResult.Error -> {
+                        outFile.delete()
+                        _statusMessage.value = reg.message
+                    }
+                }
+            } else {
+                outFile.delete()
+                _statusMessage.value = captureResult.exceptionOrNull()?.localizedMessage ?: "Frame capture failed."
+            }
+            _editorState.update { it.copy(isCapturingFrame = false) }
+        }
+    }
+
+    fun saveEditedProof(
+        exportToGallery: Boolean = true,
+        onSavedAndAttach: ((SandboxMediaEntity) -> Unit)? = null
+    ) {
         val state = _editorState.value
         val source = uiState.value.mediaItems.firstOrNull { it.id == state.selectedItemId } ?: return
         if (state.isExporting) return
@@ -434,10 +572,20 @@ class ReportKitViewModel(application: Application) : AndroidViewModel(applicatio
                         deleteSourceIfRequested = deleteSource
                     )) {
                         is ImportResult.Success -> {
+                            val savedToGallery = if (exportToGallery) {
+                                sandboxRepo.saveToGallery(outFile, MediaKind.VIDEO, newName)
+                            } else false
                             _editorState.update {
                                 it.copy(isExporting = false, exportProgress = 1f, selectedItemId = reg.item.id)
                             }
-                            _statusMessage.value = "Saved ${reg.item.displayName} (${FormatUtils.formatBytes(reg.item.sizeBytes)})"
+                            _reportDraft.update { draft ->
+                                draft.copy(attachedMediaIds = (draft.attachedMediaIds - source.id) + reg.item.id)
+                            }
+                            _statusMessage.value = if (savedToGallery) {
+                                "Saved ${reg.item.displayName} (${FormatUtils.formatBytes(reg.item.sizeBytes)}) to Gallery & Vault."
+                            } else {
+                                "Saved ${reg.item.displayName} (${FormatUtils.formatBytes(reg.item.sizeBytes)}) to Vault."
+                            }
                             onSavedAndAttach?.invoke(reg.item)
                         }
                         is ImportResult.Error -> {
@@ -479,10 +627,20 @@ class ReportKitViewModel(application: Application) : AndroidViewModel(applicatio
                         deleteSourceIfRequested = deleteSource
                     )) {
                         is ImportResult.Success -> {
+                            val savedToGallery = if (exportToGallery) {
+                                sandboxRepo.saveToGallery(outFile, MediaKind.IMAGE, newName)
+                            } else false
                             _editorState.update {
                                 it.copy(isExporting = false, exportProgress = 1f, selectedItemId = reg.item.id)
                             }
-                            _statusMessage.value = "Saved ${reg.item.displayName} (${FormatUtils.formatBytes(reg.item.sizeBytes)})"
+                            _reportDraft.update { draft ->
+                                draft.copy(attachedMediaIds = (draft.attachedMediaIds - source.id) + reg.item.id)
+                            }
+                            _statusMessage.value = if (savedToGallery) {
+                                "Saved ${reg.item.displayName} (${FormatUtils.formatBytes(reg.item.sizeBytes)}) to Gallery & Vault."
+                            } else {
+                                "Saved ${reg.item.displayName} (${FormatUtils.formatBytes(reg.item.sizeBytes)}) to Vault."
+                            }
                             onSavedAndAttach?.invoke(reg.item)
                         }
                         is ImportResult.Error -> {
@@ -513,8 +671,8 @@ class ReportKitViewModel(application: Application) : AndroidViewModel(applicatio
         _reportDraft.update { it.copy(offenderName = value) }
     }
 
-    fun updateMatchInfo(value: String) {
-        _reportDraft.update { it.copy(matchInfo = value) }
+    fun updateGameName(value: String) {
+        _reportDraft.update { it.copy(gameName = value) }
     }
 
     fun toggleReportReason(reason: String) {
@@ -532,10 +690,6 @@ class ReportKitViewModel(application: Application) : AndroidViewModel(applicatio
         _reportDraft.update { it.copy(customReason = value) }
     }
 
-    fun updateReportNotes(value: String) {
-        _reportDraft.update { it.copy(notes = value) }
-    }
-
     fun toggleMediaAttachment(mediaId: String) {
         _reportDraft.update { draft ->
             val updated = if (mediaId in draft.attachedMediaIds) {
@@ -551,34 +705,25 @@ class ReportKitViewModel(application: Application) : AndroidViewModel(applicatio
         _reportDraft.update { it.copy(attachedMediaIds = it.attachedMediaIds + mediaId) }
     }
 
-    fun buildFormattedReportText(attachedMedia: List<SandboxMediaEntity>): String {
+    fun buildFormattedReportText(): String {
         val draft = _reportDraft.value
         val reasonsList = draft.selectedReasons.toMutableList()
         if (draft.customReason.isNotBlank()) {
             reasonsList.add(draft.customReason.trim())
         }
         val reasonsText = if (reasonsList.isEmpty()) "Unspecified" else reasonsList.joinToString(", ")
-        val reporter = draft.reporterName.ifBlank { "Anonymous Reporter" }
-        val offender = draft.offenderName.ifBlank { "Unknown Player" }
-        val timestamp = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date())
-        val videoCount = attachedMedia.count { it.mediaType == MediaKind.VIDEO.name }
-        val imageCount = attachedMedia.count { it.mediaType == MediaKind.IMAGE.name }
-        val totalSize = FormatUtils.formatBytes(attachedMedia.sumOf { it.sizeBytes })
+        val reporter = draft.reporterName.trim()
+        val offender = draft.offenderName.trim()
+        val game = draft.gameName.trim()
 
         return buildString {
-            appendLine("=== PLAYER REPORT BUNDLE ===")
+            appendLine("My Name: $reporter")
             appendLine("Offender: $offender")
-            appendLine("Reason(s): $reasonsText")
-            appendLine("Submitted by: $reporter")
-            if (draft.matchInfo.isNotBlank()) {
-                appendLine("Match / Server: ${draft.matchInfo.trim()}")
+            append("Reason: $reasonsText")
+            if (game.isNotEmpty()) {
+                appendLine()
+                append("Game: $game")
             }
-            appendLine("Timestamp: $timestamp")
-            appendLine("Proof Attached: $videoCount clip(s), $imageCount screenshot(s) ($totalSize)")
-            if (draft.notes.isNotBlank()) {
-                appendLine("Notes: ${draft.notes.trim()}")
-            }
-            append("Packaged offline via ReportKit by Monkey Group")
         }
     }
 
@@ -587,17 +732,17 @@ class ReportKitViewModel(application: Application) : AndroidViewModel(applicatio
             val allMedia = uiState.value.mediaItems
             val draft = _reportDraft.value
             val attached = allMedia.filter { it.id in draft.attachedMediaIds }
-            val formattedText = buildFormattedReportText(attached)
+            val formattedText = buildFormattedReportText()
             val reasons = draft.selectedReasons.toMutableList().apply {
                 if (draft.customReason.isNotBlank()) add(draft.customReason.trim())
             }
 
-            val bundle = sandboxRepo.createReportBundle(
-                reporterName = draft.reporterName.ifBlank { "Anonymous Reporter" },
-                offenderName = draft.offenderName.ifBlank { "Unknown Player" },
+            sandboxRepo.createReportBundle(
+                reporterName = draft.reporterName,
+                offenderName = draft.offenderName,
                 reasons = reasons,
-                matchInfo = draft.matchInfo,
-                notes = draft.notes,
+                matchInfo = draft.gameName,
+                notes = "",
                 attachedMedia = attached,
                 formattedText = formattedText,
                 timerHours = uiState.value.settings.defaultTimerHours
@@ -611,16 +756,17 @@ class ReportKitViewModel(application: Application) : AndroidViewModel(applicatio
                     uris.add(FileProvider.getUriForFile(context, authority, f))
                 }
             }
-            val summaryFile = File(bundle.summaryFilePath)
-            if (summaryFile.exists()) {
-                uris.add(FileProvider.getUriForFile(context, authority, summaryFile))
-            }
 
-            val subject = "ReportKit Proof Bundle: ${draft.offenderName.ifBlank { "Incident" }}"
             val intent = if (uris.size <= 1) {
+                val singleItem = attached.firstOrNull()
+                val singleMime = when {
+                    uris.isEmpty() -> "text/plain"
+                    singleItem?.mediaType == MediaKind.VIDEO.name -> "video/mp4"
+                    singleItem?.mediaType == MediaKind.IMAGE.name -> "image/*"
+                    else -> "*/*"
+                }
                 Intent(Intent.ACTION_SEND).apply {
-                    type = if (uris.isEmpty()) "text/plain" else "*/*"
-                    putExtra(Intent.EXTRA_SUBJECT, subject)
+                    type = singleMime
                     putExtra(Intent.EXTRA_TEXT, formattedText)
                     uris.firstOrNull()?.let { putExtra(Intent.EXTRA_STREAM, it) }
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -628,18 +774,16 @@ class ReportKitViewModel(application: Application) : AndroidViewModel(applicatio
             } else {
                 Intent(Intent.ACTION_SEND_MULTIPLE).apply {
                     type = "*/*"
-                    putExtra(Intent.EXTRA_SUBJECT, subject)
                     putExtra(Intent.EXTRA_TEXT, formattedText)
                     putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
             }
 
-            val chooser = Intent.createChooser(intent, "Share ReportKit Proof Bundle").apply {
+            val chooser = Intent.createChooser(intent, "Share Bundle").apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(chooser)
-            _statusMessage.value = "Bundle ready (${attached.size} media + report summary)."
         }
     }
 
@@ -652,11 +796,10 @@ class ReportKitViewModel(application: Application) : AndroidViewModel(applicatio
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = mime
             putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_TEXT, "Proof exported via ReportKit (${FormatUtils.formatBytes(item.sizeBytes)})")
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         context.startActivity(
-            Intent.createChooser(intent, "Export ${item.displayName}")
+            Intent.createChooser(intent, "Share ${item.displayName}")
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         )
     }
@@ -684,5 +827,22 @@ class ReportKitViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun setDeleteSourceAfterExport(enabled: Boolean) {
         viewModelScope.launch { settingsRepo.setDeleteSourceAfterExport(enabled) }
+    }
+
+    fun setSaveDestinationMode(mode: SaveDestinationMode) {
+        viewModelScope.launch { settingsRepo.setSaveDestinationMode(mode) }
+    }
+
+    fun exportItemToGallery(item: SandboxMediaEntity) {
+        viewModelScope.launch {
+            val file = File(item.filePath)
+            val kind = if (item.mediaType == MediaKind.VIDEO.name) MediaKind.VIDEO else MediaKind.IMAGE
+            val saved = sandboxRepo.saveToGallery(file, kind, item.displayName)
+            _statusMessage.value = if (saved) {
+                "Saved ${item.displayName} to Gallery."
+            } else {
+                "Unable to save ${item.displayName} to Gallery."
+            }
+        }
     }
 }
